@@ -1,0 +1,23 @@
+{
+  "name": "하루경제 - 매일 경제뉴스 분석",
+  "short_name": "하루경제",
+  "description": "매일 경제 뉴스 하나를 골라 분석하는 습관 앱",
+  "lang": "ko",
+  "start_url": "./#today",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f7f5",
+  "theme_color": "#0f766e",
+  "categories": ["education", "finance", "news"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "오늘 분석하기", "url": "./#edit", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "기록 보기", "url": "./#history", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
