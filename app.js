@@ -1,6 +1,8 @@
 (() => {
   "use strict";
 
+  const APP_VERSION = "v1.2";
+
   // ---------- 저장소 ----------
   const KEY = "haru-econ-entries-v1";
   const DRAFT = "haru-econ-draft-";
@@ -304,6 +306,7 @@
           </ul>
         </details>
       </div>
+      <p class="small muted" style="text-align:center;margin:4px 0 0">하루경제 ${APP_VERSION}</p>
     `;
     fillNewsCard();
     const ai = $("#aiBtn");
@@ -636,11 +639,21 @@
 
       <div class="card">
         <h2>정보</h2>
-        <p class="small muted" style="margin:0">저장된 분석 ${Object.keys(entries).length}개 · 하루경제 v1.0</p>
+        <p class="small muted" style="margin:0">저장된 분석 ${Object.keys(entries).length}개 · 하루경제 ${APP_VERSION}</p>
+        <button class="btn block" id="forceUpdate" style="margin-top:12px">🔄 최신 버전으로 업데이트</button>
+        <p class="small muted" style="margin:6px 0 0">화면이 예전 그대로일 때 눌러주세요. 기록은 지워지지 않아요.</p>
         <button class="btn danger block" id="wipe" style="margin-top:12px">모든 데이터 삭제</button>
       </div>
     `;
     const i2 = $("#install2"); if (i2) i2.onclick = doInstall;
+    $("#forceUpdate").onclick = async () => {
+      toast("최신 버전을 받는 중…");
+      try {
+        if ("serviceWorker" in navigator) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+        if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+      } catch {}
+      location.replace(location.pathname + "?u=" + Date.now() + "#today");
+    };
     $("#exp").onclick = () => {
       const blob = new Blob([JSON.stringify({ app: "haru-econ", version: 1, exportedAt: new Date().toISOString(), entries }, null, 2)], { type: "application/json" });
       const a = document.createElement("a");
@@ -714,7 +727,15 @@
   window.addEventListener("appinstalled", () => { installBtn.hidden = true; toast("설치 완료! 홈 화면에서 실행하세요."); });
 
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+    // 새 버전의 서비스 워커가 자리 잡으면 한 번 새로고침해서 바로 반영
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (hadController && !reloaded) { reloaded = true; location.reload(); }
+    });
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" })
+      .then((r) => r.update())
+      .catch(() => {});
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 

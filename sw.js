@@ -1,11 +1,12 @@
-// 오프라인 지원용 서비스 워커. 파일을 바꾸면 VERSION을 올려주세요.
-const VERSION = "haru-econ-v2";
+// 오프라인 지원용 서비스 워커.
+// 앱 파일을 바꾸면 VERSION과 index.html의 ?v= 숫자를 함께 올려주세요.
+const VERSION = "haru-econ-v3";
 const ASSETS = [
   "./",
   "index.html",
-  "style.css",
-  "app.js",
-  "terms.js",
+  "style.css?v=3",
+  "app.js?v=3",
+  "terms.js?v=3",
   "manifest.webmanifest",
   "icons/icon.svg",
   "icons/icon-180.png",
@@ -15,7 +16,11 @@ const ASSETS = [
 ];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(VERSION)
+      .then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: "reload" }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener("activate", (e) => {
@@ -26,17 +31,19 @@ self.addEventListener("activate", (e) => {
   );
 });
 
-// 네트워크 우선, 실패하면 캐시 (업데이트가 바로 반영되도록)
+// 항상 서버에 최신인지 먼저 확인(no-cache), 오프라인이면 저장해둔 사본 사용
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET" || new URL(req.url).origin !== self.location.origin) return;
   e.respondWith(
-    fetch(req)
+    fetch(req, { cache: "no-cache" })
       .then((res) => {
-        const copy = res.clone();
-        caches.open(VERSION).then((c) => c.put(req, copy));
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(VERSION).then((c) => c.put(req, copy));
+        }
         return res;
       })
-      .catch(() => caches.match(req).then((r) => r || caches.match("index.html")))
+      .catch(() => caches.match(req, { ignoreSearch: req.mode === "navigate" }).then((r) => r || caches.match("index.html")))
   );
 });
