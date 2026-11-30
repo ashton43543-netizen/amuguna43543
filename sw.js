@@ -1,5 +1,5 @@
 // 오프라인 지원용 서비스 워커. 파일을 바꾸면 VERSION을 올려주세요.
-const VERSION = "haru-econ-v1";
+const VERSION = "haru-econ-v2";
 const ASSETS = [
   "./",
   "index.html",

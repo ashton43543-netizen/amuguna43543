@@ -123,6 +123,106 @@
     return lines.join("\n");
   }
 
+  // ---------- 랜덤 기사 (news.json은 GitHub Actions가 하루 3번 수집) ----------
+  const PICK = "haru-econ-pick";
+  let newsCache = null;
+  async function loadNews() {
+    if (newsCache) return newsCache;
+    try {
+      const r = await fetch("news.json", { cache: "no-cache" });
+      if (!r.ok) throw new Error(r.status);
+      const d = await r.json();
+      newsCache = { updatedAt: d.updatedAt || "", items: (d.items || []).filter((i) => i && i.title && safeUrl(i.url)) };
+    } catch { newsCache = { updatedAt: "", items: [] }; }
+    return newsCache;
+  }
+  function pickNews(items, mode) {
+    const prev = safe.get(PICK, null);
+    if (mode && typeof mode === "object") { safe.set(PICK, { date: today(), url: mode.url }); return mode; }
+    if (!mode && prev && prev.date === today()) {
+      const kept = items.find((i) => i.url === prev.url);
+      if (kept) return kept;
+    }
+    const used = new Set(Object.values(entries).map((e) => e.url));
+    let pool = items.filter((i) => !used.has(i.url) && (!prev || i.url !== prev.url));
+    if (!pool.length) pool = items;
+    const it = pool[Math.floor(Math.random() * pool.length)];
+    safe.set(PICK, { date: today(), url: it.url });
+    return it;
+  }
+  const CAT_RULES = [
+    ["가상자산", /비트코인|가상자산|코인|암호화폐|스테이블/],
+    ["금리·통화", /금리|한은|한국은행|금통위|통화정책|연준|Fed|FOMC|국채/],
+    ["환율·외환", /환율|원화|달러|엔화|외환|위안/],
+    ["부동산", /부동산|아파트|집값|전세|월세|분양|주택|재건축|청약/],
+    ["물가", /물가|CPI|인플레|가격 인상|장바구니/],
+    ["고용·노동", /고용|실업|일자리|취업|임금|노조|최저임금|채용/],
+    ["무역·수출", /수출|수입|무역|관세|통상|FTA/],
+    ["주식·증시", /코스피|코스닥|증시|주가|상장|공모|ETF|외국인 순매|나스닥|S&P/],
+    ["정부·재정", /예산|세수|재정|세금|국세|추경|기재부|기획재정부|정부/],
+    ["글로벌", /미국|중국|일본|유럽|트럼프|글로벌|세계/],
+  ];
+  const guessCategory = (t) => (CAT_RULES.find(([, re]) => re.test(t)) || ["산업·기업"])[0];
+  function timeAgo(iso) {
+    if (!iso) return "";
+    const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+    if (isNaN(m)) return "";
+    if (m < 60) return `${Math.max(1, m)}분 전`;
+    if (m < 60 * 24) return `${Math.floor(m / 60)}시간 전`;
+    return `${Math.floor(m / 1440)}일 전`;
+  }
+
+  async function fillNewsCard(mode) {
+    const box = $("#newsCard");
+    if (!box) return;
+    const { updatedAt, items } = await loadNews();
+    if (!$("#newsCard")) return; // 그 사이 화면이 바뀐 경우
+    if (!items.length) {
+      box.innerHTML = `<h2>🎲 랜덤 경제 기사</h2><p class="small muted" style="margin:0">아직 기사 목록이 없어요. 매일 오전 6시 · 낮 12시 · 오후 6시에 자동으로 모아요. 그동안은 아래 ‘뉴스 찾으러 가기’를 이용해주세요.</p>`;
+      return;
+    }
+    const it = pickNews(items, mode);
+    const done = !!entries[today()];
+    box.innerHTML = `
+      <h2>🎲 ${done ? "더 읽어볼 기사" : "오늘의 랜덤 기사"}</h2>
+      <div class="small muted">${esc(it.source)}${it.published ? " · " + timeAgo(it.published) : ""}</div>
+      <a href="${esc(it.url)}" target="_blank" rel="noopener" style="display:block;color:inherit;text-decoration:none;margin:4px 0 6px">
+        <b style="font-size:16.5px;line-height:1.45">${esc(it.title)}</b>
+      </a>
+      ${it.summary ? `<p class="small muted" style="margin:0 0 10px">${esc(it.summary)}</p>` : ""}
+      <div class="row">
+        <button class="btn" id="reroll">🎲 다른 기사</button>
+        <a class="btn" href="${esc(it.url)}" target="_blank" rel="noopener">기사 읽기 ↗</a>
+      </div>
+      ${done ? "" : `<button class="btn primary block" id="useNews" style="margin-top:8px">이 기사로 분석하기</button>`}
+      <details class="guide" style="margin-top:12px">
+        <summary class="small">모은 기사 ${items.length}개 전체 보기</summary>
+        <div id="allNews" style="margin-top:8px">
+          ${items.map((n, i) => `<div class="term" style="display:flex;gap:10px;align-items:center">
+            <a href="${esc(n.url)}" target="_blank" rel="noopener" style="flex:1;color:inherit;text-decoration:none">
+              <span class="small muted">${esc(n.source)}${n.published ? " · " + timeAgo(n.published) : ""}</span><br>${esc(n.title)}</a>
+            <button class="chip" data-i="${i}">선택</button></div>`).join("")}
+        </div>
+      </details>
+      ${updatedAt ? `<p class="small muted" style="margin:10px 0 0">${esc(updatedAt.slice(5, 10).replace("-", "/"))} ${esc(updatedAt.slice(11, 16))} 수집</p>` : ""}
+    `;
+    $("#reroll").onclick = () => fillNewsCard("reroll");
+    $("#allNews").onclick = (ev) => {
+      const b = ev.target.closest("[data-i]"); if (!b) return;
+      fillNewsCard(items[Number(b.dataset.i)]);
+      $("#newsCard").scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    const use = $("#useNews");
+    if (use) use.onclick = () => {
+      const t = today();
+      const draft = safe.get(DRAFT + t, {}) || {};
+      safe.set(DRAFT + t, Object.assign({}, draft, {
+        title: it.title, url: it.url, source: it.source, category: guessCategory(it.title + " " + (it.summary || "")),
+      }));
+      location.hash = `#edit/${t}`;
+    };
+  }
+
   // ---------- 화면: 오늘 ----------
   function weekStrip() {
     const t = today();
@@ -167,9 +267,11 @@
           <a class="btn" href="#edit/${t}">수정하기</a>
           <button class="btn" id="aiBtn">AI 분석 프롬프트 복사</button>
         </div>
-      ` : `
-        <a class="btn primary block" href="#edit/${t}" style="margin-bottom:14px">✍️ 오늘의 뉴스 분석 시작하기</a>
-      `}
+      ` : ""}
+
+      <div class="card" id="newsCard"><h2>🎲 오늘의 랜덤 기사</h2><p class="small muted" style="margin:0">기사를 불러오는 중…</p></div>
+
+      ${e ? "" : `<a class="btn block" href="#edit/${t}" style="margin-bottom:14px">✍️ 직접 고른 뉴스로 분석하기</a>`}
 
       ${review.length ? `
         <div class="card soft">
@@ -203,6 +305,7 @@
         </details>
       </div>
     `;
+    fillNewsCard();
     const ai = $("#aiBtn");
     if (ai) ai.onclick = async () => toast((await copy(buildPrompt(e))) ? "복사했어요. Claude나 ChatGPT에 붙여넣으세요." : "복사에 실패했어요.");
   }
