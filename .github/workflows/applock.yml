@@ -36,12 +36,12 @@ jobs:
         run: gradle --no-daemon -p applock assembleDebug
 
       - name: 파일 이름 정리
-        run: cp applock/app/build/outputs/apk/debug/app-debug.apk "AppLock-${{ github.run_number }}.apk"
+        run: cp applock/app/build/outputs/apk/debug/app-debug.apk "Lock-${{ github.run_number }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: AppLock-apk
-          path: AppLock-*.apk
+          name: Lock-apk
+          path: Lock-*.apk
 
       # main 브랜치에서는 휴대폰으로 바로 받을 수 있게 Releases에도 올려요
       - name: 릴리스로 올리기
@@ -49,7 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "applock-${{ github.run_number }}" AppLock-*.apk \
+          gh release create "applock-${{ github.run_number }}" Lock-*.apk \
             --target "${{ github.sha }}" \
-            --title "앱잠금 #${{ github.run_number }}" \
+            --title "잠금 #${{ github.run_number }}" \
             --notes "휴대폰에서 아래 Assets의 APK 파일을 눌러 받은 뒤 설치하세요."

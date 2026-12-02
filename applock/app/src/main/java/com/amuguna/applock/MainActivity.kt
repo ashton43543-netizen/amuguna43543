@@ -158,7 +158,7 @@ class MainActivity : Activity() {
         query = ""
 
         val title = TextView(this).apply {
-            text = "앱잠금"
+            text = "잠금"
             textSize = 26f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Colors.TEXT)
@@ -271,7 +271,7 @@ class MainActivity : Activity() {
         } else {
             card.background = roundRect(Colors.CARD_WARN, dp(14).toFloat())
             statusTitle?.text = "⚠️ 접근성 권한을 켜야 잠금이 작동해요"
-            statusBody?.text = "1. [접근성 설정 열기] → 설치된 앱 → 앱잠금 → 사용 켜기\n" +
+            statusBody?.text = "1. [접근성 설정 열기] → 설치된 앱 → 잠금 → 사용 켜기\n" +
                 "2. '제한된 설정' 안내가 뜨면 [앱 정보 열기] → 오른쪽 위 ⋮ → '제한된 설정 허용'을 누른 뒤 1번을 다시 하세요."
             statusButtons?.visibility = View.VISIBLE
         }
