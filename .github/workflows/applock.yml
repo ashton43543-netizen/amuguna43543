@@ -25,15 +25,15 @@ jobs:
         with:
           gradle-version: "8.14.3"
 
-      # 매번 같은 서명 키로 빌드해야 새 버전을 기존 앱 위에 덮어 설치할 수 있어요
-      - name: 서명 키 유지
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: applock-debug-keystore
-
       - name: APK 빌드
         run: gradle --no-daemon -p applock assembleDebug
+
+      # 서명 키가 바뀌면 기존 앱 위에 설치가 안 되니까(충돌), 키가 다르면 빌드를 실패시켜요
+      - name: 서명 키 확인
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs applock/app/build/outputs/apk/debug/app-debug.apk | tee signer.txt
+          grep -q "SHA-256 digest: 5cb1bd5f62bb82fb223d73a13503458b54cc4dc511e975ed48e3823c5b95be2e" signer.txt
 
       - name: 파일 이름 정리
         run: cp applock/app/build/outputs/apk/debug/app-debug.apk "Lock-${{ github.run_number }}.apk"

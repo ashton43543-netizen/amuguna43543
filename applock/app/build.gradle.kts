@@ -20,9 +20,25 @@ android {
         versionName = "1.0.$buildNumber"
     }
 
+    // 모든 빌드를 같은 키로 서명해야 새 버전을 기존 앱 위에 덮어 설치할 수 있어요.
+    // 개인용 앱이라 키를 저장소에 함께 넣어 뒀어요 (공개 저장소라 비밀은 아니에요).
+    signingConfigs {
+        create("shared") {
+            storeFile = file("signing/lock.keystore")
+            storeType = "PKCS12"
+            storePassword = "lockapp"
+            keyAlias = "lock"
+            keyPassword = "lockapp"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("shared")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("shared")
         }
     }
 
