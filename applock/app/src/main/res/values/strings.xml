@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">앱잠금</string>
+    <string name="service_label">앱잠금</string>
+    <string name="accessibility_description">잠가 둔 앱이 열릴 때 PIN 입력 화면을 띄우기 위해, 지금 열린 앱이 무엇인지만 확인해요. 화면에 표시된 내용은 읽거나 저장하지 않아요.</string>
+</resources>

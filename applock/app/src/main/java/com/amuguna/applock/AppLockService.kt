@@ -1,0 +1,101 @@
+package com.amuguna.applock
+
+import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
+import android.view.accessibility.AccessibilityEvent
+
+/**
+ * 새 앱 화면(Activity)이 열릴 때마다 알림을 받아서,
+ * 잠가 둔 앱이면 그 위에 PIN 잠금 화면을 띄워요.
+ */
+class AppLockService : AccessibilityService() {
+
+    private lateinit var store: PinStore
+    private var receiverRegistered = false
+
+    /** 마지막으로 앞에 나와 있던 앱. 화면을 다시 켰을 때 잠금 여부를 판단하는 데 써요. */
+    private var foregroundPackage: String? = null
+
+    /** "패키지/클래스"가 실제 앱 화면(Activity)인지 캐시. 팝업·키보드·알림창은 무시하려고요. */
+    private val activityCache = HashMap<String, Boolean>()
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                // 화면이 꺼지면 풀려 있던 앱도 다시 잠가요
+                Intent.ACTION_SCREEN_OFF -> LockState.unlockedPackage = null
+                // 화면을 다시 켰는데 잠긴 앱이 떠 있으면 잠금 화면을 띄워요
+                Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON ->
+                    foregroundPackage?.let { maybeLock(it) }
+            }
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        store = PinStore(this)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(screenReceiver, filter)
+        }
+        receiverRegistered = true
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        if (pkg == packageName) return // 우리 잠금 화면/설정 화면
+        val cls = event.className?.toString() ?: return
+        if (!isActivity(pkg, cls)) return
+
+        foregroundPackage = pkg
+        if (pkg == LockState.unlockedPackage) return
+
+        // 다른 앱으로 넘어왔으니 이전에 풀어 둔 앱은 다시 잠가요
+        LockState.unlockedPackage = null
+        maybeLock(pkg)
+    }
+
+    private fun maybeLock(pkg: String) {
+        if (!::store.isInitialized) return
+        if (pkg == packageName || pkg == LockState.unlockedPackage) return
+        if (!store.isLocked(pkg)) return
+        val intent = Intent(this, LockActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            .putExtra(LockActivity.EXTRA_PACKAGE, pkg)
+        startActivity(intent)
+    }
+
+    private fun isActivity(pkg: String, cls: String): Boolean =
+        activityCache.getOrPut("$pkg/$cls") {
+            try {
+                packageManager.getActivityInfo(ComponentName(pkg, cls), 0)
+                true
+            } catch (e: PackageManager.NameNotFoundException) {
+                false
+            }
+        }
+
+    override fun onInterrupt() = Unit
+
+    override fun onDestroy() {
+        if (receiverRegistered) {
+            unregisterReceiver(screenReceiver)
+            receiverRegistered = false
+        }
+        LockState.unlockedPackage = null
+        super.onDestroy()
+    }
+}

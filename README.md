@@ -50,3 +50,9 @@
 | `terms.js` | 경제 용어 사전 |
 | `style.css` | 디자인 (다크 모드 지원) |
 | `manifest.webmanifest`, `sw.js`, `icons/` | 설치·오프라인 지원 |
+
+---
+
+## 🔒 앱잠금 (안드로이드 앱)
+
+이 저장소에는 선택한 앱을 PIN으로 잠그는 안드로이드 앱도 들어 있어요. 설치 방법과 설명은 [`applock/README.md`](applock/README.md)를 보세요.

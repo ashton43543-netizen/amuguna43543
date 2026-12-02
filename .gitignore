@@ -1,3 +1,8 @@
 news.json
 __pycache__/
 _site/
+applock/.gradle/
+applock/build/
+applock/app/build/
+applock/local.properties
+applock/.idea/
