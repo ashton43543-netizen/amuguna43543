@@ -68,6 +68,13 @@ class PinStore(context: Context) {
             .apply()
     }
 
+    /** 잠긴 앱을 열었을 때: PIN 물어보기(MODE_PIN) 또는 바로 홈으로 내보내기(MODE_BLOCK) */
+    fun lockMode(): String = prefs.getString(KEY_MODE, MODE_PIN) ?: MODE_PIN
+
+    fun setLockMode(mode: String) {
+        prefs.edit().putString(KEY_MODE, mode).apply()
+    }
+
     /** 연속으로 틀려서 입력이 막힌 남은 시간(ms). 막혀 있지 않으면 0. */
     fun lockoutRemainingMs(): Long =
         (prefs.getLong(KEY_LOCKOUT_UNTIL, 0L) - System.currentTimeMillis()).coerceAtLeast(0L)
@@ -118,5 +125,9 @@ class PinStore(context: Context) {
         private const val KEY_SCHED_END = "schedule_end"
         private const val KEY_SCHED_DAYS = "schedule_days"
         private const val KEY_SCHED_WINDOWS = "schedule_windows"
+        private const val KEY_MODE = "lock_mode"
+
+        const val MODE_PIN = "pin"
+        const val MODE_BLOCK = "block"
     }
 }

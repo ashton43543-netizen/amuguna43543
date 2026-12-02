@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
+import android.widget.Toast
 
 /**
  * 새 앱 화면(Activity)이 열릴 때마다 알림을 받아서,
@@ -91,12 +92,39 @@ class AppLockService : AccessibilityService() {
         if (!::store.isInitialized) return
         if (pkg == packageName || pkg == LockState.unlockedPackage) return
         if (!store.isLocked(pkg)) return
-        if (!store.schedule().isActiveNow()) return // 지금은 잠금 시간이 아니에요
+        val schedule = store.schedule()
+        if (!schedule.isActiveNow()) return // 지금은 잠금 시간이 아니에요
+        if (store.lockMode() == PinStore.MODE_BLOCK) {
+            kickOut(pkg, schedule)
+            return
+        }
         val intent = Intent(this, LockActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             .putExtra(LockActivity.EXTRA_PACKAGE, pkg)
         startActivity(intent)
     }
+
+    /** 바로 내보내기: PIN 화면 없이 홈 화면으로 보내고, 언제까지 못 쓰는지 잠깐 알려 줘요. */
+    private fun kickOut(pkg: String, schedule: LockSchedule) {
+        performGlobalAction(GLOBAL_ACTION_HOME)
+
+        // 같은 앱을 연달아 열 때 알림이 쌓이지 않게 2초에 한 번만 띄워요
+        val now = System.currentTimeMillis()
+        if (pkg == lastKickPackage && now - lastKickAt < 2_000L) return
+        lastKickPackage = pkg
+        lastKickAt = now
+
+        val label = try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: PackageManager.NameNotFoundException) {
+            "이 앱"
+        }
+        val until = schedule.describeUntilNow()?.let { " ($it)" } ?: ""
+        Toast.makeText(this, "⛔ $label · 지금은 쓸 수 없는 시간이에요$until", Toast.LENGTH_LONG).show()
+    }
+
+    private var lastKickPackage: String? = null
+    private var lastKickAt = 0L
 
     private fun isActivity(pkg: String, cls: String): Boolean =
         activityCache.getOrPut("$pkg/$cls") {

@@ -56,6 +56,7 @@ class MainActivity : Activity() {
     private var statusButtons: LinearLayout? = null
     private var emptyView: TextView? = null
     private var scheduleText: TextView? = null
+    private var modeText: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -208,6 +209,19 @@ class MainActivity : Activity() {
             addView(button("시간 정하기") { showScheduleDialog() })
         }
 
+        modeText = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Colors.TEXT)
+            setLineSpacing(0f, 1.2f)
+        }
+        val modeRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundRect(0xFFF1F3F5.toInt(), dp(14).toFloat())
+            setPadding(dp(16), dp(8), dp(8), dp(8))
+            addView(modeText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(button("바꾸기") { showModeDialog() })
+        }
+
         val changePin = button("PIN 바꾸기") { showSetPin(initial = false) }
 
         val search = EditText(this).apply {
@@ -247,6 +261,7 @@ class MainActivity : Activity() {
             addView(subtitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(2) })
             addView(statusCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
             addView(scheduleRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+            addView(modeRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
             addView(changePin, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10) })
             addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
             addView(emptyView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -285,6 +300,51 @@ class MainActivity : Activity() {
             val now = if (schedule.isActiveNow()) "지금은 잠기는 시간이에요" else "지금은 잠기지 않는 시간이에요"
             "⏰ 잠금 시간\n$shown$more\n$now"
         }
+        modeText?.text = if (store.lockMode() == PinStore.MODE_BLOCK) {
+            "⛔ 잠긴 앱을 열면: 바로 내보내기\nPIN 입력 없이 홈 화면으로 나가져요"
+        } else {
+            "🔢 잠긴 앱을 열면: PIN 물어보기"
+        }
+    }
+
+    // ───────── 잠금 방식 ─────────
+
+    private fun showModeDialog() {
+        val modes = arrayOf(PinStore.MODE_PIN, PinStore.MODE_BLOCK)
+        val labels = arrayOf(
+            "🔢 PIN 물어보기\nPIN을 맞게 넣으면 열려요",
+            "⛔ 바로 내보내기\nPIN 입력 화면 없이 그냥 홈 화면으로 나가져요",
+        )
+        var chosen = modes.indexOf(store.lockMode()).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("잠긴 앱을 열면")
+            .setSingleChoiceItems(labels, chosen) { _, which -> chosen = which }
+            .setNegativeButton("취소", null)
+            .setPositiveButton("저장") { _, _ ->
+                val mode = modes[chosen]
+                store.setLockMode(mode)
+                LockState.unlockedPackage = null // 풀어 둔 앱이 있어도 새 방식으로 다시 잠가요
+                refreshStatus()
+                if (mode == PinStore.MODE_BLOCK) warnAboutBlockMode()
+            }
+            .show()
+    }
+
+    /** 바로 내보내기는 되돌릴 방법이 이 앱뿐이라, 주의할 점을 한 번 알려 줘요. */
+    private fun warnAboutBlockMode() {
+        val notes = mutableListOf<String>()
+        if (!store.schedule().enabled) {
+            notes += "• 잠금 시간을 정하지 않아서 잠긴 앱을 언제나 못 써요. ⏰ [시간 정하기]에서 시간을 정해 두는 걸 추천해요."
+        }
+        if (store.lockedPackages().any { it == "com.android.settings" }) {
+            notes += "• '설정' 앱도 잠겨 있어서, 잠금 시간에는 설정에도 못 들어가요."
+        }
+        notes += "• 다시 쓰고 싶으면 이 잠금 앱에서 PIN을 넣고 방식을 'PIN 물어보기'로 바꾸면 돼요."
+        AlertDialog.Builder(this)
+            .setTitle("바로 내보내기로 바꿨어요")
+            .setMessage(notes.joinToString("\n\n"))
+            .setPositiveButton("확인", null)
+            .show()
     }
 
     // ───────── 잠금 시간대 ─────────
@@ -307,16 +367,12 @@ class MainActivity : Activity() {
         }
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val weeklyTitle = TextView(this).apply {
-            text = "요일별 잠금 시간"
+            text = "요일별 잠금 시간 · [+]를 누르면 그날에만 시간대를 더 넣어요"
             textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Colors.TEXT)
         }
-        val weekly = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Colors.MUTED)
-            setLineSpacing(0f, 1.35f)
-        }
+        val weekly = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         lateinit var render: () -> Unit
         val addButton = button("+ 시간대 추가") {
             showWindowEditor(LockSchedule.suggestedWindow(windows), isNew = true) { added ->
@@ -376,7 +432,29 @@ class MainActivity : Activity() {
                 windows.isEmpty() -> "시간대를 하나 이상 추가해 주세요."
                 else -> "아래 시간대 중 하나라도 해당하면 잠기고, 그 밖의 시간에는 PIN 없이 열려요. 누르면 고칠 수 있어요."
             }
-            weekly.text = LockSchedule(true, windows.toList()).describeByDay().joinToString("\n")
+            weekly.removeAllViews()
+            LockSchedule(true, windows.toList()).describeByDay().forEachIndexed { day, line ->
+                val text = TextView(this).apply {
+                    this.text = line
+                    textSize = 14f
+                    setTextColor(if (line.endsWith("안 잠김")) Colors.MUTED else Colors.TEXT)
+                }
+                val add = smallButton("+") {
+                    // 그 요일에만 해당하는 시간대를 새로 만들어요
+                    showWindowEditor(TimeWindow(9 * 60, 18 * 60, 1 shl day), isNew = true) { added ->
+                        windows.add(added)
+                        render()
+                    }
+                }.apply {
+                    textSize = 18f
+                    contentDescription = "${TimeWindow.DAY_NAMES[day]}요일 시간대 추가"
+                }
+                weekly.addView(LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(text, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                    addView(add, LinearLayout.LayoutParams(dp(48), dp(40)))
+                })
+            }
         }
 
         enabledSwitch.setOnCheckedChangeListener { _, checked ->

@@ -70,6 +70,43 @@ data class LockSchedule(
 
     fun isActiveNow(): Boolean = isActiveAt(Calendar.getInstance())
 
+    /**
+     * 지금부터 잠금이 끝날 때까지 남은 분. 지금 잠금 시간이 아니면 0.
+     * 시간 설정이 꺼져 있거나(언제나 잠김) 일주일 내내 잠겨 있으면 null.
+     */
+    fun minutesUntilInactive(dayIndex: Int, minute: Int): Int? {
+        if (!enabled) return null
+        var d = Math.floorMod(dayIndex, 7)
+        var m = minute
+        for (elapsed in 0..7 * 1440) {
+            if (!isActive(d, m)) return elapsed
+            m++
+            if (m == 1440) {
+                m = 0
+                d = (d + 1) % 7
+            }
+        }
+        return null
+    }
+
+    /** 예: "18:00까지", "내일 07:00까지", "월요일 00:00까지". 끝을 알 수 없으면 null. */
+    fun describeUntil(dayIndex: Int, minute: Int): String? {
+        val left = minutesUntilInactive(dayIndex, minute) ?: return null
+        if (left == 0) return null
+        val total = minute + left
+        val time = TimeWindow.formatTime(total % 1440)
+        return when (val dayOffset = total / 1440) {
+            0 -> "${time}까지"
+            1 -> "내일 ${time}까지"
+            else -> "${TimeWindow.DAY_NAMES[Math.floorMod(dayIndex + dayOffset, 7)]}요일 ${time}까지"
+        }
+    }
+
+    fun describeUntilNow(): String? {
+        val cal = Calendar.getInstance()
+        return describeUntil(dayIndexOf(cal), cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE))
+    }
+
     /** 한 줄 요약. 예: "항상", "평일 09:00 ~ 18:00", "평일 09:00 ~ 18:00 외 2개" */
     fun describe(): String = when {
         !enabled -> "항상"
