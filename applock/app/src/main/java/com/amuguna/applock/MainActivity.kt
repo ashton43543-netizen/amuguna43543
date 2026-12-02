@@ -1,10 +1,13 @@
 package com.amuguna.applock
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.app.TimePickerDialog
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -21,6 +24,7 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -51,6 +55,7 @@ class MainActivity : Activity() {
     private var statusBody: TextView? = null
     private var statusButtons: LinearLayout? = null
     private var emptyView: TextView? = null
+    private var scheduleText: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -190,6 +195,19 @@ class MainActivity : Activity() {
             addView(statusButtons, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         }
 
+        scheduleText = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Colors.TEXT)
+            setLineSpacing(0f, 1.2f)
+        }
+        val scheduleRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundRect(0xFFF1F3F5.toInt(), dp(14).toFloat())
+            setPadding(dp(16), dp(8), dp(8), dp(8))
+            addView(scheduleText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(button("시간 정하기") { showScheduleDialog() })
+        }
+
         val changePin = button("PIN 바꾸기") { showSetPin(initial = false) }
 
         val search = EditText(this).apply {
@@ -228,6 +246,7 @@ class MainActivity : Activity() {
             addView(title)
             addView(subtitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(2) })
             addView(statusCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
+            addView(scheduleRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
             addView(changePin, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10) })
             addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
             addView(emptyView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -256,7 +275,145 @@ class MainActivity : Activity() {
                 "2. '제한된 설정' 안내가 뜨면 [앱 정보 열기] → 오른쪽 위 ⋮ → '제한된 설정 허용'을 누른 뒤 1번을 다시 하세요."
             statusButtons?.visibility = View.VISIBLE
         }
+
+        val schedule = store.schedule()
+        scheduleText?.text = if (!schedule.enabled) {
+            "⏰ 잠금 시간: 항상"
+        } else {
+            val now = if (schedule.isActiveNow()) "지금은 잠기는 시간이에요" else "지금은 잠기지 않는 시간이에요"
+            "⏰ 잠금 시간: ${schedule.describe()}\n$now"
+        }
     }
+
+    // ───────── 잠금 시간대 ─────────
+
+    private fun showScheduleDialog() {
+        var draft = store.schedule()
+
+        val enabledSwitch = Switch(this).apply {
+            text = "정한 시간에만 잠그기"
+            textSize = 16f
+            setTextColor(Colors.TEXT)
+            isChecked = draft.enabled
+        }
+        val startButton = Button(this).apply { isAllCaps = false }
+        val endButton = Button(this).apply { isAllCaps = false }
+        val dayViews = LockSchedule.DAY_NAMES.map { name ->
+            TextView(this).apply {
+                text = name
+                textSize = 15f
+                gravity = Gravity.CENTER
+            }
+        }
+        val summary = TextView(this).apply {
+            textSize = 14f
+            setLineSpacing(0f, 1.25f)
+        }
+        val detail = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        fun render() {
+            enabledSwitch.isChecked = draft.enabled
+            startButton.text = "시작  ${LockSchedule.formatTime(draft.startMinute)}"
+            val nextDay = if (draft.endMinute < draft.startMinute) "다음 날 " else ""
+            endButton.text = "끝  $nextDay${LockSchedule.formatTime(draft.endMinute)}"
+            dayViews.forEachIndexed { i, v ->
+                val on = draft.isDayOn(i)
+                v.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (on) Colors.PRIMARY else 0xFFF1F3F5.toInt())
+                }
+                v.setTextColor(if (on) Colors.DARK_TEXT else Colors.MUTED)
+            }
+            detail.alpha = if (draft.enabled) 1f else 0.4f
+            for (v in listOf(startButton, endButton) + dayViews) v.isEnabled = draft.enabled
+            summary.setTextColor(if (draft.enabled && draft.days == 0) Colors.ERROR else Colors.MUTED)
+            summary.text = when {
+                !draft.enabled -> "꺼 두면 잠긴 앱은 언제나 잠겨요."
+                draft.days == 0 -> "요일을 하나 이상 골라 주세요."
+                else -> "${draft.describe()}에 잠겨요.\n그 밖의 시간에는 PIN 없이 열려요." +
+                    if (draft.startMinute == draft.endMinute) "" else "\n(시작과 끝을 같게 하면 하루 종일 잠겨요)"
+            }
+        }
+
+        fun pickTime(current: Int, onPicked: (Int) -> Unit) {
+            TimePickerDialog(this, { _, h, m -> onPicked(h * 60 + m); render() }, current / 60, current % 60, true).show()
+        }
+
+        enabledSwitch.setOnCheckedChangeListener { _, checked ->
+            draft = draft.copy(enabled = checked)
+            render()
+        }
+        startButton.setOnClickListener { pickTime(draft.startMinute) { draft = draft.copy(startMinute = it) } }
+        endButton.setOnClickListener { pickTime(draft.endMinute) { draft = draft.copy(endMinute = it) } }
+        dayViews.forEachIndexed { i, v ->
+            v.setOnClickListener {
+                draft = draft.copy(days = draft.days xor (1 shl i))
+                render()
+            }
+        }
+
+        val presets = LinearLayout(this).apply {
+            addView(smallButton("매일") { draft = draft.copy(days = LockSchedule.ALL_DAYS); render() })
+            addView(smallButton("평일") { draft = draft.copy(days = LockSchedule.WEEKDAYS); render() })
+            addView(smallButton("주말") { draft = draft.copy(days = LockSchedule.WEEKEND); render() })
+        }
+        val daysRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            for (v in dayViews) addView(v, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                marginStart = dp(3)
+                marginEnd = dp(3)
+            })
+        }
+        val times = LinearLayout(this).apply {
+            addView(startButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(endButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+        }
+        detail.apply {
+            addView(times, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+            addView(daysRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+            addView(presets, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                topMargin = dp(6)
+                gravity = Gravity.CENTER_HORIZONTAL
+            })
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+            addView(enabledSwitch)
+            addView(detail)
+            addView(summary, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+        }
+        render()
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("잠금 시간대")
+            .setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton("취소", null)
+            .setPositiveButton("저장", null)
+            .create()
+        dialog.setOnShowListener {
+            // 요일을 하나도 안 고르면 저장하지 않고 안내만 해요
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (draft.enabled && draft.days == 0) {
+                    toast("요일을 하나 이상 골라 주세요")
+                    return@setOnClickListener
+                }
+                store.setSchedule(draft)
+                refreshStatus()
+                toast("잠금 시간: ${draft.describe()}")
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun smallButton(label: String, onClick: () -> Unit) =
+        Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            text = label
+            isAllCaps = false
+            setTextColor(Colors.PRIMARY)
+            setOnClickListener { onClick() }
+        }
 
     private fun isServiceEnabled(): Boolean {
         val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)

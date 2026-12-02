@@ -8,6 +8,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
 
 /**
@@ -24,6 +27,21 @@ class AppLockService : AccessibilityService() {
 
     /** "패키지/클래스"가 실제 앱 화면(Activity)인지 캐시. 팝업·키보드·알림창은 무시하려고요. */
     private val activityCache = HashMap<String, Boolean>()
+
+    /**
+     * 잠긴 앱을 쓰는 도중에 잠금 시간대가 시작될 수 있어서, 화면이 켜져 있는 동안 30초마다 다시 확인해요.
+     * (앱을 새로 열지 않으면 접근성 알림이 오지 않기 때문이에요)
+     */
+    private val handler = Handler(Looper.getMainLooper())
+    private val scheduleTick = object : Runnable {
+        override fun run() {
+            val power = getSystemService(PowerManager::class.java)
+            if (power?.isInteractive != false && store.schedule().enabled) {
+                foregroundPackage?.let { maybeLock(it) }
+            }
+            handler.postDelayed(this, SCHEDULE_CHECK_MS)
+        }
+    }
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -51,6 +69,7 @@ class AppLockService : AccessibilityService() {
             registerReceiver(screenReceiver, filter)
         }
         receiverRegistered = true
+        handler.postDelayed(scheduleTick, SCHEDULE_CHECK_MS)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -72,6 +91,7 @@ class AppLockService : AccessibilityService() {
         if (!::store.isInitialized) return
         if (pkg == packageName || pkg == LockState.unlockedPackage) return
         if (!store.isLocked(pkg)) return
+        if (!store.schedule().isActiveNow()) return // 지금은 잠금 시간이 아니에요
         val intent = Intent(this, LockActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             .putExtra(LockActivity.EXTRA_PACKAGE, pkg)
@@ -91,11 +111,16 @@ class AppLockService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        handler.removeCallbacks(scheduleTick)
         if (receiverRegistered) {
             unregisterReceiver(screenReceiver)
             receiverRegistered = false
         }
         LockState.unlockedPackage = null
         super.onDestroy()
+    }
+
+    companion object {
+        private const val SCHEDULE_CHECK_MS = 30_000L
     }
 }

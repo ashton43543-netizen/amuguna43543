@@ -68,6 +68,8 @@ class LockActivity : Activity() {
             finishQuietly()
             return
         }
+        // 같은 앱 잠금 화면이 이미 떠 있으면 입력 중인 PIN을 지우지 않아요
+        if (pkg == targetPackage && verifier != null) return
         targetPackage = pkg
 
         val pm = packageManager

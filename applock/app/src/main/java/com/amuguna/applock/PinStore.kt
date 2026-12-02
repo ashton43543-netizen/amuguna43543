@@ -39,6 +39,25 @@ class PinStore(context: Context) {
         prefs.edit().putStringSet(KEY_LOCKED, updated).apply()
     }
 
+    fun schedule(): LockSchedule {
+        val d = LockSchedule.DEFAULT
+        return LockSchedule(
+            enabled = prefs.getBoolean(KEY_SCHED_ON, d.enabled),
+            startMinute = prefs.getInt(KEY_SCHED_START, d.startMinute),
+            endMinute = prefs.getInt(KEY_SCHED_END, d.endMinute),
+            days = prefs.getInt(KEY_SCHED_DAYS, d.days),
+        )
+    }
+
+    fun setSchedule(s: LockSchedule) {
+        prefs.edit()
+            .putBoolean(KEY_SCHED_ON, s.enabled)
+            .putInt(KEY_SCHED_START, s.startMinute)
+            .putInt(KEY_SCHED_END, s.endMinute)
+            .putInt(KEY_SCHED_DAYS, s.days)
+            .apply()
+    }
+
     /** 연속으로 틀려서 입력이 막힌 남은 시간(ms). 막혀 있지 않으면 0. */
     fun lockoutRemainingMs(): Long =
         (prefs.getLong(KEY_LOCKOUT_UNTIL, 0L) - System.currentTimeMillis()).coerceAtLeast(0L)
@@ -84,5 +103,9 @@ class PinStore(context: Context) {
         private const val KEY_LOCKED = "locked_packages"
         private const val KEY_FAILS = "failed_attempts"
         private const val KEY_LOCKOUT_UNTIL = "lockout_until"
+        private const val KEY_SCHED_ON = "schedule_enabled"
+        private const val KEY_SCHED_START = "schedule_start"
+        private const val KEY_SCHED_END = "schedule_end"
+        private const val KEY_SCHED_DAYS = "schedule_days"
     }
 }
