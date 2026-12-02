@@ -280,108 +280,116 @@ class MainActivity : Activity() {
         scheduleText?.text = if (!schedule.enabled) {
             "⏰ 잠금 시간: 항상"
         } else {
+            val shown = schedule.windows.take(3).joinToString("\n") { "· ${it.describe()}" }
+            val more = if (schedule.windows.size > 3) "\n· 외 ${schedule.windows.size - 3}개" else ""
             val now = if (schedule.isActiveNow()) "지금은 잠기는 시간이에요" else "지금은 잠기지 않는 시간이에요"
-            "⏰ 잠금 시간: ${schedule.describe()}\n$now"
+            "⏰ 잠금 시간\n$shown$more\n$now"
         }
     }
 
     // ───────── 잠금 시간대 ─────────
 
+    /** 잠금 시간대 목록: 여러 개를 추가·수정·삭제하고, 요일별로 언제 잠기는지 보여 줘요. */
     private fun showScheduleDialog() {
-        var draft = store.schedule()
+        val saved = store.schedule()
+        var enabled = saved.enabled
+        val windows = saved.windows.toMutableList()
 
         val enabledSwitch = Switch(this).apply {
             text = "정한 시간에만 잠그기"
             textSize = 16f
             setTextColor(Colors.TEXT)
-            isChecked = draft.enabled
+            isChecked = enabled
         }
-        val startButton = Button(this).apply { isAllCaps = false }
-        val endButton = Button(this).apply { isAllCaps = false }
-        val dayViews = LockSchedule.DAY_NAMES.map { name ->
-            TextView(this).apply {
-                text = name
-                textSize = 15f
-                gravity = Gravity.CENTER
-            }
-        }
-        val summary = TextView(this).apply {
+        val hint = TextView(this).apply {
             textSize = 14f
             setLineSpacing(0f, 1.25f)
         }
-        val detail = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        fun render() {
-            enabledSwitch.isChecked = draft.enabled
-            startButton.text = "시작  ${LockSchedule.formatTime(draft.startMinute)}"
-            val nextDay = if (draft.endMinute < draft.startMinute) "다음 날 " else ""
-            endButton.text = "끝  $nextDay${LockSchedule.formatTime(draft.endMinute)}"
-            dayViews.forEachIndexed { i, v ->
-                val on = draft.isDayOn(i)
-                v.background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(if (on) Colors.PRIMARY else 0xFFF1F3F5.toInt())
-                }
-                v.setTextColor(if (on) Colors.DARK_TEXT else Colors.MUTED)
-            }
-            detail.alpha = if (draft.enabled) 1f else 0.4f
-            for (v in listOf(startButton, endButton) + dayViews) v.isEnabled = draft.enabled
-            summary.setTextColor(if (draft.enabled && draft.days == 0) Colors.ERROR else Colors.MUTED)
-            summary.text = when {
-                !draft.enabled -> "꺼 두면 잠긴 앱은 언제나 잠겨요."
-                draft.days == 0 -> "요일을 하나 이상 골라 주세요."
-                else -> "${draft.describe()}에 잠겨요.\n그 밖의 시간에는 PIN 없이 열려요." +
-                    if (draft.startMinute == draft.endMinute) "" else "\n(시작과 끝을 같게 하면 하루 종일 잠겨요)"
-            }
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val weeklyTitle = TextView(this).apply {
+            text = "요일별 잠금 시간"
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Colors.TEXT)
         }
-
-        fun pickTime(current: Int, onPicked: (Int) -> Unit) {
-            TimePickerDialog(this, { _, h, m -> onPicked(h * 60 + m); render() }, current / 60, current % 60, true).show()
+        val weekly = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Colors.MUTED)
+            setLineSpacing(0f, 1.35f)
         }
-
-        enabledSwitch.setOnCheckedChangeListener { _, checked ->
-            draft = draft.copy(enabled = checked)
-            render()
-        }
-        startButton.setOnClickListener { pickTime(draft.startMinute) { draft = draft.copy(startMinute = it) } }
-        endButton.setOnClickListener { pickTime(draft.endMinute) { draft = draft.copy(endMinute = it) } }
-        dayViews.forEachIndexed { i, v ->
-            v.setOnClickListener {
-                draft = draft.copy(days = draft.days xor (1 shl i))
+        lateinit var render: () -> Unit
+        val addButton = button("+ 시간대 추가") {
+            showWindowEditor(LockSchedule.suggestedWindow(windows), isNew = true) { added ->
+                windows.add(added)
                 render()
             }
         }
+        val detail = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(listBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+            addView(addButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+            addView(weeklyTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
+            addView(weekly, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+        }
 
-        val presets = LinearLayout(this).apply {
-            addView(smallButton("매일") { draft = draft.copy(days = LockSchedule.ALL_DAYS); render() })
-            addView(smallButton("평일") { draft = draft.copy(days = LockSchedule.WEEKDAYS); render() })
-            addView(smallButton("주말") { draft = draft.copy(days = LockSchedule.WEEKEND); render() })
+        render = {
+            listBox.removeAllViews()
+            if (windows.isEmpty()) {
+                listBox.addView(TextView(this).apply {
+                    text = "아직 정한 시간대가 없어요"
+                    textSize = 14f
+                    setTextColor(Colors.MUTED)
+                    setPadding(0, dp(6), 0, dp(6))
+                })
+            }
+            windows.forEachIndexed { index, window ->
+                val label = TextView(this).apply {
+                    text = window.describe()
+                    textSize = 15f
+                    setTextColor(Colors.TEXT)
+                }
+                val delete = smallButton("삭제") {
+                    windows.removeAt(index)
+                    render()
+                }.apply { setTextColor(Colors.ERROR) }
+                val row = LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = roundRect(0xFFF1F3F5.toInt(), dp(12).toFloat())
+                    setPadding(dp(14), dp(2), dp(2), dp(2))
+                    isClickable = true
+                    setOnClickListener {
+                        showWindowEditor(window, isNew = false) { edited ->
+                            windows[index] = edited
+                            render()
+                        }
+                    }
+                    addView(label, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                    addView(delete)
+                }
+                listBox.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
+            }
+
+            detail.visibility = if (enabled) View.VISIBLE else View.GONE
+            hint.setTextColor(if (enabled && windows.isEmpty()) Colors.ERROR else Colors.MUTED)
+            hint.text = when {
+                !enabled -> "꺼 두면 잠긴 앱은 언제나 잠겨요.\n켜면 요일마다 잠글 시간을 여러 개 정할 수 있어요."
+                windows.isEmpty() -> "시간대를 하나 이상 추가해 주세요."
+                else -> "아래 시간대 중 하나라도 해당하면 잠기고, 그 밖의 시간에는 PIN 없이 열려요. 누르면 고칠 수 있어요."
+            }
+            weekly.text = LockSchedule(true, windows.toList()).describeByDay().joinToString("\n")
         }
-        val daysRow = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-            for (v in dayViews) addView(v, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
-                marginStart = dp(3)
-                marginEnd = dp(3)
-            })
+
+        enabledSwitch.setOnCheckedChangeListener { _, checked ->
+            enabled = checked
+            render()
         }
-        val times = LinearLayout(this).apply {
-            addView(startButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(endButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
-        }
-        detail.apply {
-            addView(times, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-            addView(daysRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
-            addView(presets, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-                topMargin = dp(6)
-                gravity = Gravity.CENTER_HORIZONTAL
-            })
-        }
+
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(8), dp(24), dp(8))
             addView(enabledSwitch)
+            addView(hint, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
             addView(detail)
-            addView(summary, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
         }
         render()
 
@@ -392,15 +400,116 @@ class MainActivity : Activity() {
             .setPositiveButton("저장", null)
             .create()
         dialog.setOnShowListener {
-            // 요일을 하나도 안 고르면 저장하지 않고 안내만 해요
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                if (draft.enabled && draft.days == 0) {
+                // 켜 놓고 시간대가 하나도 없으면 아무 때도 안 잠기니까 저장하지 않아요
+                if (enabled && windows.isEmpty()) {
+                    toast("시간대를 하나 이상 추가해 주세요")
+                    return@setOnClickListener
+                }
+                val schedule = LockSchedule(enabled, windows.toList())
+                store.setSchedule(schedule)
+                refreshStatus()
+                toast(if (enabled) "잠금 시간 ${windows.size}개를 저장했어요" else "이제 언제나 잠겨요")
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    /** 시간대 하나 고치기: 시작·끝 시각과 요일 */
+    private fun showWindowEditor(initial: TimeWindow, isNew: Boolean, onDone: (TimeWindow) -> Unit) {
+        var draft = initial
+
+        val startButton = Button(this).apply { isAllCaps = false }
+        val endButton = Button(this).apply { isAllCaps = false }
+        val dayViews = TimeWindow.DAY_NAMES.map { name ->
+            TextView(this).apply {
+                text = name
+                textSize = 15f
+                gravity = Gravity.CENTER
+            }
+        }
+        val summary = TextView(this).apply {
+            textSize = 14f
+            setLineSpacing(0f, 1.25f)
+        }
+
+        fun render() {
+            startButton.text = "시작  ${TimeWindow.formatTime(draft.startMinute)}"
+            val nextDay = if (draft.isOvernight) "다음 날 " else ""
+            endButton.text = "끝  $nextDay${TimeWindow.formatTime(draft.endMinute)}"
+            dayViews.forEachIndexed { i, v ->
+                val on = draft.isDayOn(i)
+                v.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (on) Colors.PRIMARY else 0xFFF1F3F5.toInt())
+                }
+                v.setTextColor(if (on) Colors.DARK_TEXT else Colors.MUTED)
+            }
+            summary.setTextColor(if (draft.days == 0) Colors.ERROR else Colors.MUTED)
+            summary.text = if (draft.days == 0) {
+                "요일을 하나 이상 골라 주세요."
+            } else {
+                val overnight = if (draft.isOvernight) "\n밤을 넘기는 시간은 시작하는 요일 기준이에요. (예: 금 22:00 → 토 07:00)" else ""
+                "${draft.describe()}에 잠겨요.$overnight\n시작과 끝을 같게 하면 하루 종일 잠겨요."
+            }
+        }
+
+        fun pickTime(current: Int, onPicked: (Int) -> Unit) {
+            TimePickerDialog(this, { _, h, m -> onPicked(h * 60 + m); render() }, current / 60, current % 60, true).show()
+        }
+
+        startButton.setOnClickListener { pickTime(draft.startMinute) { draft = draft.copy(startMinute = it) } }
+        endButton.setOnClickListener { pickTime(draft.endMinute) { draft = draft.copy(endMinute = it) } }
+        dayViews.forEachIndexed { i, v ->
+            v.setOnClickListener {
+                draft = draft.copy(days = draft.days xor (1 shl i))
+                render()
+            }
+        }
+
+        val times = LinearLayout(this).apply {
+            addView(startButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(endButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+        }
+        val daysRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            for (v in dayViews) addView(v, LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                marginStart = dp(3)
+                marginEnd = dp(3)
+            })
+        }
+        val presets = LinearLayout(this).apply {
+            addView(smallButton("매일") { draft = draft.copy(days = TimeWindow.ALL_DAYS); render() })
+            addView(smallButton("평일") { draft = draft.copy(days = TimeWindow.WEEKDAYS); render() })
+            addView(smallButton("주말") { draft = draft.copy(days = TimeWindow.WEEKEND); render() })
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+            addView(times)
+            addView(daysRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+            addView(presets, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                topMargin = dp(6)
+                gravity = Gravity.CENTER_HORIZONTAL
+            })
+            addView(summary, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+        }
+        render()
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (isNew) "시간대 추가" else "시간대 고치기")
+            .setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton("취소", null)
+            .setPositiveButton("확인", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (draft.days == 0) {
                     toast("요일을 하나 이상 골라 주세요")
                     return@setOnClickListener
                 }
-                store.setSchedule(draft)
-                refreshStatus()
-                toast("잠금 시간: ${draft.describe()}")
+                onDone(draft)
                 dialog.dismiss()
             }
         }

@@ -3,46 +3,38 @@ package com.amuguna.applock
 import java.util.Calendar
 
 /**
- * 잠금이 작동하는 시간대. enabled가 false면 언제나 잠겨요.
+ * 잠금이 작동하는 시간대 하나.
  *
  * - startMinute, endMinute: 하루 중 분(0..1439). 끝이 시작보다 이르면 다음 날까지 이어져요 (예: 22:00 ~ 07:00).
  *   시작과 끝이 같으면 고른 요일 하루 종일 잠겨요.
  * - days: 요일 비트 (월=bit0 … 일=bit6). 밤을 넘기는 시간대는 "시작한 요일" 기준이에요.
  */
-data class LockSchedule(
-    val enabled: Boolean,
+data class TimeWindow(
     val startMinute: Int,
     val endMinute: Int,
     val days: Int,
 ) {
+    val isOvernight: Boolean get() = endMinute < startMinute
+
     fun isDayOn(dayIndex: Int): Boolean = (days and (1 shl Math.floorMod(dayIndex, 7))) != 0
 
     /** dayIndex: 월=0 … 일=6, minute: 0..1439 */
-    fun isActive(dayIndex: Int, minute: Int): Boolean {
-        if (!enabled) return true
-        return when {
-            startMinute == endMinute -> isDayOn(dayIndex)
-            startMinute < endMinute -> isDayOn(dayIndex) && minute >= startMinute && minute < endMinute
-            else -> (minute >= startMinute && isDayOn(dayIndex)) ||
-                (minute < endMinute && isDayOn(dayIndex - 1))
-        }
+    fun isActive(dayIndex: Int, minute: Int): Boolean = when {
+        startMinute == endMinute -> isDayOn(dayIndex)
+        startMinute < endMinute -> isDayOn(dayIndex) && minute >= startMinute && minute < endMinute
+        else -> (minute >= startMinute && isDayOn(dayIndex)) ||
+            (minute < endMinute && isDayOn(dayIndex - 1))
     }
 
-    fun isActiveAt(cal: Calendar): Boolean =
-        isActive(dayIndexOf(cal), cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE))
-
-    fun isActiveNow(): Boolean = isActiveAt(Calendar.getInstance())
+    /** 예: "09:00 ~ 18:00", "22:00 ~ 다음 날 07:00", "하루 종일" */
+    fun describeTime(): String = when {
+        startMinute == endMinute -> "하루 종일"
+        isOvernight -> "${formatTime(startMinute)} ~ 다음 날 ${formatTime(endMinute)}"
+        else -> "${formatTime(startMinute)} ~ ${formatTime(endMinute)}"
+    }
 
     /** 예: "매일 22:00 ~ 다음 날 07:00", "평일 09:00 ~ 18:00", "주말 하루 종일" */
-    fun describe(): String {
-        if (!enabled) return "항상"
-        val time = when {
-            startMinute == endMinute -> "하루 종일"
-            startMinute < endMinute -> "${formatTime(startMinute)} ~ ${formatTime(endMinute)}"
-            else -> "${formatTime(startMinute)} ~ 다음 날 ${formatTime(endMinute)}"
-        }
-        return "${describeDays()} $time"
-    }
+    fun describe(): String = "${describeDays()} ${describeTime()}"
 
     fun describeDays(): String = when (days and ALL_DAYS) {
         ALL_DAYS -> "매일"
@@ -57,11 +49,68 @@ data class LockSchedule(
         const val WEEKDAYS = 0b0011111
         const val WEEKEND = 0b1100000
         val DAY_NAMES = listOf("월", "화", "수", "목", "금", "토", "일")
-        val DEFAULT = LockSchedule(enabled = false, startMinute = 22 * 60, endMinute = 7 * 60, days = ALL_DAYS)
+
+        fun formatTime(minute: Int): String = "%02d:%02d".format(minute / 60, minute % 60)
+    }
+}
+
+/**
+ * 잠금 시간 설정 전체. enabled가 false면 언제나 잠겨요.
+ * 켜져 있으면 windows 중 하나라도 해당하는 시간에 잠겨요.
+ */
+data class LockSchedule(
+    val enabled: Boolean,
+    val windows: List<TimeWindow>,
+) {
+    fun isActive(dayIndex: Int, minute: Int): Boolean =
+        !enabled || windows.any { it.isActive(dayIndex, minute) }
+
+    fun isActiveAt(cal: Calendar): Boolean =
+        isActive(dayIndexOf(cal), cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE))
+
+    fun isActiveNow(): Boolean = isActiveAt(Calendar.getInstance())
+
+    /** 한 줄 요약. 예: "항상", "평일 09:00 ~ 18:00", "평일 09:00 ~ 18:00 외 2개" */
+    fun describe(): String = when {
+        !enabled -> "항상"
+        windows.isEmpty() -> "정한 시간 없음"
+        windows.size == 1 -> windows[0].describe()
+        else -> "${windows[0].describe()} 외 ${windows.size - 1}개"
+    }
+
+    /**
+     * 요일별로 그날 시작하는 잠금 시간. 예: ["월: 09:00 ~ 18:00, 22:00 ~ 다음 날 07:00", …, "일: 안 잠김"]
+     */
+    fun describeByDay(): List<String> = TimeWindow.DAY_NAMES.mapIndexed { day, name ->
+        val today = windows.filter { it.isDayOn(day) }.sortedBy { it.startMinute }
+        val text = if (today.isEmpty()) "안 잠김" else today.joinToString(", ") { it.describeTime() }
+        "$name: $text"
+    }
+
+    companion object {
+        val DEFAULT = LockSchedule(enabled = false, windows = emptyList())
+
+        /** 새 시간대를 추가할 때 처음에 채워 둘 값 */
+        fun suggestedWindow(existing: List<TimeWindow>): TimeWindow =
+            if (existing.isEmpty()) TimeWindow(22 * 60, 7 * 60, TimeWindow.ALL_DAYS)
+            else TimeWindow(9 * 60, 18 * 60, TimeWindow.WEEKDAYS)
 
         /** Calendar 요일(일=1 … 토=7)을 월=0 … 일=6 으로 바꿔요 */
         fun dayIndexOf(cal: Calendar): Int = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7
 
-        fun formatTime(minute: Int): String = "%02d:%02d".format(minute / 60, minute % 60)
+        /** 저장용 문자열: "시작,끝,요일;시작,끝,요일" */
+        fun encodeWindows(windows: List<TimeWindow>): String =
+            windows.joinToString(";") { "${it.startMinute},${it.endMinute},${it.days}" }
+
+        fun decodeWindows(text: String?): List<TimeWindow> {
+            if (text.isNullOrBlank()) return emptyList()
+            return text.split(';').mapNotNull { part ->
+                val n = part.split(',').map { it.trim().toIntOrNull() }
+                if (n.size != 3 || n.any { it == null }) return@mapNotNull null
+                val (start, end, days) = n.map { it!! }
+                if (start !in 0..1439 || end !in 0..1439) return@mapNotNull null
+                TimeWindow(start, end, days and TimeWindow.ALL_DAYS)
+            }
+        }
     }
 }

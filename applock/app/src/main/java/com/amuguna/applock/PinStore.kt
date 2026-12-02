@@ -41,20 +41,30 @@ class PinStore(context: Context) {
 
     fun schedule(): LockSchedule {
         val d = LockSchedule.DEFAULT
-        return LockSchedule(
-            enabled = prefs.getBoolean(KEY_SCHED_ON, d.enabled),
-            startMinute = prefs.getInt(KEY_SCHED_START, d.startMinute),
-            endMinute = prefs.getInt(KEY_SCHED_END, d.endMinute),
-            days = prefs.getInt(KEY_SCHED_DAYS, d.days),
-        )
+        val windows = if (prefs.contains(KEY_SCHED_WINDOWS)) {
+            LockSchedule.decodeWindows(prefs.getString(KEY_SCHED_WINDOWS, null))
+        } else if (prefs.contains(KEY_SCHED_START)) {
+            // 예전 버전(시간대 1개)에서 저장한 값을 그대로 가져와요
+            listOf(
+                TimeWindow(
+                    prefs.getInt(KEY_SCHED_START, 22 * 60),
+                    prefs.getInt(KEY_SCHED_END, 7 * 60),
+                    prefs.getInt(KEY_SCHED_DAYS, TimeWindow.ALL_DAYS),
+                ),
+            )
+        } else {
+            d.windows
+        }
+        return LockSchedule(enabled = prefs.getBoolean(KEY_SCHED_ON, d.enabled), windows = windows)
     }
 
     fun setSchedule(s: LockSchedule) {
         prefs.edit()
             .putBoolean(KEY_SCHED_ON, s.enabled)
-            .putInt(KEY_SCHED_START, s.startMinute)
-            .putInt(KEY_SCHED_END, s.endMinute)
-            .putInt(KEY_SCHED_DAYS, s.days)
+            .putString(KEY_SCHED_WINDOWS, LockSchedule.encodeWindows(s.windows))
+            .remove(KEY_SCHED_START)
+            .remove(KEY_SCHED_END)
+            .remove(KEY_SCHED_DAYS)
             .apply()
     }
 
@@ -107,5 +117,6 @@ class PinStore(context: Context) {
         private const val KEY_SCHED_START = "schedule_start"
         private const val KEY_SCHED_END = "schedule_end"
         private const val KEY_SCHED_DAYS = "schedule_days"
+        private const val KEY_SCHED_WINDOWS = "schedule_windows"
     }
 }
