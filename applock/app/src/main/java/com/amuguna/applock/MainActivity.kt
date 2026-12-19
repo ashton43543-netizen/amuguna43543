@@ -2,6 +2,7 @@ package com.amuguna.applock
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.ComponentName
 import android.content.Intent
@@ -10,6 +11,8 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -29,12 +32,18 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.text.Collator
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 
 /** 앱을 열면 나오는 화면: PIN 설정/확인 → 잠글 앱 고르기. */
 class MainActivity : Activity() {
 
-    private enum class Screen { NONE, SETUP, VERIFY, CHANGE, MAIN }
+    companion object {
+        private const val MAX_HARD_LOCK_MS = 30L * 24 * 60 * 60 * 1000
+    }
+
+    private enum class Screen { NONE, SETUP, VERIFY, CHANGE, MAIN, HARD }
 
     private class AppEntry(val packageName: String, val label: String, val icon: Drawable)
 
@@ -50,6 +59,8 @@ class MainActivity : Activity() {
     private var apps: List<AppEntry> = emptyList()
     private var query = ""
     private val adapter = AppAdapter()
+    private val handler = Handler(Looper.getMainLooper())
+    private var hardTick: Runnable? = null
     private var statusCard: LinearLayout? = null
     private var statusTitle: TextView? = null
     private var statusBody: TextView? = null
@@ -71,7 +82,13 @@ class MainActivity : Activity() {
             stoppedAt = 0L
             leftForSettings = false
         }
+        route()
+    }
+
+    private fun route() {
         when {
+            // 기한 잠금 중에는 PIN도 묻지 않고 남은 시간만 보여 줘요
+            store.isHardLocked() -> showHardLocked()
             !store.hasPin() -> if (screen != Screen.SETUP) showSetPin(initial = true)
             !authed -> if (screen != Screen.VERIFY) showVerify()
             screen == Screen.MAIN -> refreshStatus()
@@ -82,9 +99,11 @@ class MainActivity : Activity() {
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) stoppedAt = System.currentTimeMillis()
+        hardTick?.let { handler.removeCallbacks(it) }
     }
 
     override fun onDestroy() {
+        hardTick?.let { handler.removeCallbacks(it) }
         verifier?.dispose()
         super.onDestroy()
     }
@@ -262,7 +281,11 @@ class MainActivity : Activity() {
             addView(statusCard, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
             addView(scheduleRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
             addView(modeRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
-            addView(changePin, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+            addView(LinearLayout(context).apply {
+                addView(changePin)
+                addView(button("🔒 기한 잠금") { showHardLockDialog() },
+                    LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(10) })
             addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
             addView(emptyView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(list, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(4) })
@@ -305,6 +328,188 @@ class MainActivity : Activity() {
         } else {
             "🔢 잠긴 앱을 열면: PIN 물어보기"
         }
+    }
+
+    // ───────── 기한 잠금 ─────────
+
+    /** 기한 잠금 중 화면: 남은 시간만 보여 주고 아무것도 바꿀 수 없어요. */
+    private fun showHardLocked() {
+        verifier?.dispose()
+        verifier = null
+        authed = false
+        screen = Screen.HARD
+
+        val remaining = TextView(this).apply {
+            textSize = 18f
+            setTextColor(Colors.TEXT)
+            gravity = Gravity.CENTER
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            addView(TextView(context).apply {
+                text = "🔒"
+                textSize = 56f
+                gravity = Gravity.CENTER
+            })
+            addView(TextView(context).apply {
+                text = "${HardLock.formatEnd(store.hardLockUntil())}까지\n잠겨 있어요"
+                textSize = 22f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Colors.TEXT)
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16) })
+            addView(remaining, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+            addView(TextView(context).apply {
+                text = "이 시간 전에는 PIN으로도 풀 수 없어요."
+                textSize = 14f
+                setTextColor(Colors.MUTED)
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(20) })
+        }
+        setScreen(content, Colors.LIGHT_BG, lightBackground = true)
+
+        hardTick?.let { handler.removeCallbacks(it) }
+        val tick = object : Runnable {
+            override fun run() {
+                val left = store.hardLockRemainingMs()
+                if (left <= 0L) {
+                    // 끝났으면 평소처럼 PIN 화면으로
+                    hardTick = null
+                    screen = Screen.NONE
+                    route()
+                    return
+                }
+                remaining.text = "남은 시간: ${HardLock.describeRemaining(left)}"
+                handler.postDelayed(this, 15_000L)
+            }
+        }
+        hardTick = tick
+        tick.run()
+    }
+
+    /** 기한 잠금 시작: 날짜·시각을 고르고, 한 번 더 확인한 뒤 시작해요. */
+    private fun showHardLockDialog() {
+        if (!isServiceEnabled()) {
+            toast("먼저 접근성 권한을 켜 주세요")
+            return
+        }
+        val cal = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        var blockSystem = true
+
+        val dateButton = Button(this).apply { isAllCaps = false }
+        val timeButton = Button(this).apply { isAllCaps = false }
+        val systemSwitch = Switch(this).apply {
+            text = "설정·앱 삭제·스토어도 막기 (추천)"
+            textSize = 15f
+            setTextColor(Colors.TEXT)
+            isChecked = blockSystem
+        }
+        val summary = TextView(this).apply {
+            textSize = 14f
+            setLineSpacing(0f, 1.25f)
+        }
+
+        fun render() {
+            dateButton.text = SimpleDateFormat("M월 d일 (E)", Locale.KOREAN).format(cal.time)
+            timeButton.text = SimpleDateFormat("a h:mm", Locale.KOREAN).format(cal.time)
+            val left = cal.timeInMillis - System.currentTimeMillis()
+            summary.setTextColor(if (left <= 0L) Colors.ERROR else Colors.MUTED)
+            val apps = store.lockedPackages().size
+            summary.text = if (left <= 0L) {
+                "지금보다 나중 시각을 골라 주세요."
+            } else {
+                "${HardLock.formatEnd(cal.timeInMillis)}까지 (${HardLock.describeRemaining(left)})\n" +
+                    "잠긴 앱 ${apps}개" + (if (blockSystem) "와 설정·앱 삭제·스토어를" else "를") +
+                    " 쓸 수 없어요. 그 전에는 PIN으로도 못 풀고, 이 앱에서도 아무것도 바꿀 수 없어요." +
+                    (if (!blockSystem) "\n⚠️ 설정을 막지 않으면 접근성 권한을 꺼서 풀 수 있어요." else "")
+            }
+        }
+
+        dateButton.setOnClickListener {
+            DatePickerDialog(this, { _, y, m, d ->
+                cal.set(y, m, d)
+                render()
+            }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).apply {
+                datePicker.minDate = System.currentTimeMillis() - 1000L
+                datePicker.maxDate = System.currentTimeMillis() + MAX_HARD_LOCK_MS
+            }.show()
+        }
+        timeButton.setOnClickListener {
+            TimePickerDialog(this, { _, h, min ->
+                cal.set(Calendar.HOUR_OF_DAY, h)
+                cal.set(Calendar.MINUTE, min)
+                render()
+            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), false).show()
+        }
+        systemSwitch.setOnCheckedChangeListener { _, checked ->
+            blockSystem = checked
+            render()
+        }
+
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+            addView(TextView(context).apply {
+                text = "언제까지 잠글까요?"
+                textSize = 15f
+                setTextColor(Colors.TEXT)
+            })
+            addView(LinearLayout(context).apply {
+                addView(dateButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(timeButton, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+            addView(systemSwitch, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+            addView(summary, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        }
+        render()
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("🔒 기한 잠금")
+            .setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton("취소", null)
+            .setPositiveButton("다음", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val until = cal.timeInMillis
+                val left = until - System.currentTimeMillis()
+                when {
+                    left <= 60_000L -> toast("지금보다 나중 시각을 골라 주세요")
+                    left > MAX_HARD_LOCK_MS -> toast("최대 30일까지만 잠글 수 있어요")
+                    store.lockedPackages().isEmpty() && !blockSystem -> toast("잠글 앱을 먼저 골라 주세요")
+                    else -> {
+                        dialog.dismiss()
+                        confirmHardLock(until, blockSystem)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun confirmHardLock(until: Long, blockSystem: Boolean) {
+        val left = until - System.currentTimeMillis()
+        val what = if (blockSystem) "잠긴 앱, 설정, 앱 삭제, 스토어" else "잠긴 앱"
+        AlertDialog.Builder(this)
+            .setTitle("정말 시작할까요?")
+            .setMessage(
+                "${HardLock.formatEnd(until)}까지 (${HardLock.describeRemaining(left)}) $what 를 쓸 수 없어요.\n\n" +
+                    "시작하면 그 시각 전에는 PIN을 알아도 풀 수 없고, 되돌릴 수 없어요.",
+            )
+            .setNegativeButton("취소", null)
+            .setPositiveButton("시작") { _, _ ->
+                store.startHardLock(until, blockSystem)
+                LockState.unlockedPackage = null
+                showHardLocked()
+            }
+            .show()
     }
 
     // ───────── 잠금 방식 ─────────

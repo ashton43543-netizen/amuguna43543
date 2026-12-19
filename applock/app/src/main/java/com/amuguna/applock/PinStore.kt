@@ -68,6 +68,33 @@ class PinStore(context: Context) {
             .apply()
     }
 
+    // ───── 기한 잠금 ─────
+
+    /** 기한 잠금이 끝나는 시각(epoch ms). 기한 잠금 중이 아니면 0. */
+    fun hardLockUntil(): Long = prefs.getLong(KEY_HARD_UNTIL, 0L)
+
+    fun hardLockRemainingMs(): Long = (hardLockUntil() - System.currentTimeMillis()).coerceAtLeast(0L)
+
+    fun isHardLocked(): Boolean = hardLockRemainingMs() > 0L
+
+    /** 기한 잠금 중 설정·앱 삭제·스토어 화면도 막는지 */
+    fun hardLockBlocksSystem(): Boolean = prefs.getBoolean(KEY_HARD_SYSTEM, true)
+
+    fun startHardLock(untilEpochMs: Long, blockSystem: Boolean) {
+        // commit: 바로 디스크에 써서, 직후에 꺼져도 잠금이 남아 있게 해요
+        prefs.edit()
+            .putLong(KEY_HARD_UNTIL, untilEpochMs)
+            .putBoolean(KEY_HARD_SYSTEM, blockSystem)
+            .commit()
+    }
+
+    /** 시계를 앞으로 돌린 만큼 잠금을 늘려요 */
+    fun extendHardLock(byMs: Long) {
+        val until = hardLockUntil()
+        if (until <= 0L || byMs <= 0L) return
+        prefs.edit().putLong(KEY_HARD_UNTIL, until + byMs).commit()
+    }
+
     /** 잠긴 앱을 열었을 때: PIN 물어보기(MODE_PIN) 또는 바로 홈으로 내보내기(MODE_BLOCK) */
     fun lockMode(): String = prefs.getString(KEY_MODE, MODE_PIN) ?: MODE_PIN
 
@@ -126,6 +153,8 @@ class PinStore(context: Context) {
         private const val KEY_SCHED_DAYS = "schedule_days"
         private const val KEY_SCHED_WINDOWS = "schedule_windows"
         private const val KEY_MODE = "lock_mode"
+        private const val KEY_HARD_UNTIL = "hard_lock_until"
+        private const val KEY_HARD_SYSTEM = "hard_lock_block_system"
 
         const val MODE_PIN = "pin"
         const val MODE_BLOCK = "block"

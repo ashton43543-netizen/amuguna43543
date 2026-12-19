@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 
@@ -36,9 +37,14 @@ class AppLockService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val scheduleTick = object : Runnable {
         override fun run() {
+            checkClockJump()
             val power = getSystemService(PowerManager::class.java)
-            if (power?.isInteractive != false && store.schedule().enabled) {
-                foregroundPackage?.let { maybeLock(it) }
+            if (power?.isInteractive != false) {
+                if (store.isHardLocked()) {
+                    foregroundPackage?.let { enforceHardLock(it) }
+                } else if (store.schedule().enabled) {
+                    foregroundPackage?.let { maybeLock(it) }
+                }
             }
             handler.postDelayed(this, SCHEDULE_CHECK_MS)
         }
@@ -51,7 +57,9 @@ class AppLockService : AccessibilityService() {
                 Intent.ACTION_SCREEN_OFF -> LockState.unlockedPackage = null
                 // 화면을 다시 켰는데 잠긴 앱이 떠 있으면 잠금 화면을 띄워요
                 Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON ->
-                    foregroundPackage?.let { maybeLock(it) }
+                    foregroundPackage?.let { onForeground(it) }
+                // 시계를 앞으로 돌려서 기한 잠금을 빨리 끝내려는 걸 막아요
+                Intent.ACTION_TIME_CHANGED -> checkClockJump()
             }
         }
     }
@@ -63,6 +71,7 @@ class AppLockService : AccessibilityService() {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_TIME_CHANGED)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -70,6 +79,7 @@ class AppLockService : AccessibilityService() {
             registerReceiver(screenReceiver, filter)
         }
         receiverRegistered = true
+        resetClockAnchor()
         handler.postDelayed(scheduleTick, SCHEDULE_CHECK_MS)
     }
 
@@ -81,11 +91,50 @@ class AppLockService : AccessibilityService() {
         if (!isActivity(pkg, cls)) return
 
         foregroundPackage = pkg
+        onForeground(pkg)
+    }
+
+    private fun onForeground(pkg: String) {
+        if (!::store.isInitialized) return
+        // 기한 잠금 중에는 PIN·잠금 시간·풀어 둔 앱과 상관없이 무조건 막아요
+        if (store.isHardLocked()) {
+            enforceHardLock(pkg)
+            return
+        }
         if (pkg == LockState.unlockedPackage) return
 
         // 다른 앱으로 넘어왔으니 이전에 풀어 둔 앱은 다시 잠가요
         LockState.unlockedPackage = null
         maybeLock(pkg)
+    }
+
+    private fun enforceHardLock(pkg: String) {
+        if (pkg == packageName) return
+        val blocked = store.isLocked(pkg) ||
+            (store.hardLockBlocksSystem() && pkg in HardLock.SYSTEM_PACKAGES)
+        if (!blocked) return
+        LockState.unlockedPackage = null
+        kickOut(pkg, "🔒 ${HardLock.formatEnd(store.hardLockUntil())}까지 잠겨 있어요")
+    }
+
+    // ───── 시계 조작 감지 ─────
+    private var anchorWall = 0L
+    private var anchorElapsed = 0L
+
+    private fun resetClockAnchor() {
+        anchorWall = System.currentTimeMillis()
+        anchorElapsed = SystemClock.elapsedRealtime()
+    }
+
+    private fun checkClockJump() {
+        if (!::store.isInitialized) return
+        val jump = HardLock.forwardClockJump(
+            anchorWall, anchorElapsed, System.currentTimeMillis(), SystemClock.elapsedRealtime(),
+        )
+        if (jump > 0L && store.hardLockUntil() > anchorWall) {
+            store.extendHardLock(jump)
+        }
+        resetClockAnchor()
     }
 
     private fun maybeLock(pkg: String) {
@@ -95,7 +144,8 @@ class AppLockService : AccessibilityService() {
         val schedule = store.schedule()
         if (!schedule.isActiveNow()) return // 지금은 잠금 시간이 아니에요
         if (store.lockMode() == PinStore.MODE_BLOCK) {
-            kickOut(pkg, schedule)
+            val until = schedule.describeUntilNow()?.let { " ($it)" } ?: ""
+            kickOut(pkg, "⛔ ${appLabel(pkg)} · 지금은 쓸 수 없는 시간이에요$until")
             return
         }
         val intent = Intent(this, LockActivity::class.java)
@@ -104,8 +154,8 @@ class AppLockService : AccessibilityService() {
         startActivity(intent)
     }
 
-    /** 바로 내보내기: PIN 화면 없이 홈 화면으로 보내고, 언제까지 못 쓰는지 잠깐 알려 줘요. */
-    private fun kickOut(pkg: String, schedule: LockSchedule) {
+    /** 바로 내보내기: PIN 화면 없이 홈 화면으로 보내고, 왜 못 쓰는지 잠깐 알려 줘요. */
+    private fun kickOut(pkg: String, message: String) {
         performGlobalAction(GLOBAL_ACTION_HOME)
 
         // 같은 앱을 연달아 열 때 알림이 쌓이지 않게 2초에 한 번만 띄워요
@@ -114,13 +164,13 @@ class AppLockService : AccessibilityService() {
         lastKickPackage = pkg
         lastKickAt = now
 
-        val label = try {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-        } catch (e: PackageManager.NameNotFoundException) {
-            "이 앱"
-        }
-        val until = schedule.describeUntilNow()?.let { " ($it)" } ?: ""
-        Toast.makeText(this, "⛔ $label · 지금은 쓸 수 없는 시간이에요$until", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun appLabel(pkg: String): String = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (e: PackageManager.NameNotFoundException) {
+        "이 앱"
     }
 
     private var lastKickPackage: String? = null

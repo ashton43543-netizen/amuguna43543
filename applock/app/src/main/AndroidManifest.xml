@@ -11,6 +11,13 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
         </intent>
+        <!-- 기한 잠금 중에 막는 시스템 화면 (설정·앱 삭제·스토어). 목록은 HardLock.SYSTEM_PACKAGES와 같아요 -->
+        <package android:name="com.android.settings" />
+        <package android:name="com.google.android.packageinstaller" />
+        <package android:name="com.android.packageinstaller" />
+        <package android:name="com.android.vending" />
+        <package android:name="com.sec.android.app.samsungapps" />
+        <package android:name="com.samsung.android.lool" />
     </queries>
 
     <application
